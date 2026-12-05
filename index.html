@@ -106,6 +106,12 @@
         <span class="text-neutral-400 hidden lg:inline">— Click any dashed text to edit inline, swap photos in 1 click, or reorder albums &amp; dates.</span>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <button id="publish-gh-btn" type="button" class="px-3 py-1.5 bg-emerald-600 text-white text-[11px] font-medium tracking-[0.12em] uppercase hover:bg-emerald-500 transition-colors">
+          Publish to GitHub
+        </button>
+        <button id="download-html-btn" type="button" class="px-3 py-1.5 border border-neutral-600 text-white text-[11px] font-medium tracking-[0.12em] uppercase hover:border-white transition-colors">
+          Download index.html
+        </button>
         <button id="open-settings-btn" type="button" class="px-3 py-1.5 bg-white text-neutral-950 text-[11px] font-medium tracking-[0.12em] uppercase hover:bg-neutral-200 transition-colors">
           Settings, PIN &amp; Auto-Reply
         </button>
@@ -911,6 +917,33 @@
           <p class="text-[10px] text-neutral-400 mt-1">Variables: {name}, {date}, {time}, {session}</p>
         </div>
 
+        <div id="gh-settings-section" class="pt-4 border-t border-neutral-200 space-y-3">
+          <div>
+            <p class="text-[10px] font-medium tracking-[0.16em] uppercase text-neutral-900">GitHub Pages Auto-Publish (Optional)</p>
+            <p class="text-[11px] text-neutral-500 mt-0.5">Connect your repo so clicking <strong>Publish to GitHub</strong> pushes your edits live for everyone. Your token stays only on this browser and is never saved into the HTML file.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-2">
+              <label for="set-gh-repo" class="block text-[10px] font-medium tracking-[0.14em] uppercase text-neutral-600 mb-1">Repo (owner/repo)</label>
+              <input id="set-gh-repo" type="text" placeholder="username/hava-tattoo" class="w-full px-3 py-2 border border-neutral-300 font-mono text-xs focus:outline-none focus:border-neutral-950" />
+            </div>
+            <div>
+              <label for="set-gh-branch" class="block text-[10px] font-medium tracking-[0.14em] uppercase text-neutral-600 mb-1">Branch</label>
+              <input id="set-gh-branch" type="text" placeholder="main" class="w-full px-3 py-2 border border-neutral-300 font-mono text-xs focus:outline-none focus:border-neutral-950" />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label for="set-gh-path" class="block text-[10px] font-medium tracking-[0.14em] uppercase text-neutral-600 mb-1">File Path in Repo</label>
+              <input id="set-gh-path" type="text" placeholder="index.html" class="w-full px-3 py-2 border border-neutral-300 font-mono text-xs focus:outline-none focus:border-neutral-950" />
+            </div>
+            <div>
+              <label for="set-gh-token" class="block text-[10px] font-medium tracking-[0.14em] uppercase text-neutral-600 mb-1">GitHub Personal Access Token</label>
+              <input id="set-gh-token" type="password" placeholder="github_pat_..." class="w-full px-3 py-2 border border-neutral-300 font-mono text-xs focus:outline-none focus:border-neutral-950" />
+            </div>
+          </div>
+        </div>
+
         <div class="pt-3 border-t border-neutral-200">
           <p class="text-[10px] font-medium tracking-[0.16em] uppercase text-neutral-600 mb-2">Booked Appointments (<span id="booked-count">0</span>)</p>
           <div id="booked-list" class="space-y-2 max-h-32 overflow-y-auto text-xs text-neutral-600">
@@ -928,6 +961,8 @@
 
   <!-- TOAST NOTIFICATION -->
   <div id="toast" class="hidden fixed bottom-5 right-5 z-50 bg-neutral-950 text-white px-5 py-3 text-xs tracking-[0.08em] shadow-lg fade-in"></div>
+
+  <script id="baked-state-data" type="application/json">{}</script>
 
   <script>
     (function () {
@@ -1084,9 +1119,142 @@
         selectedTimeSlot = availability[selectedDateKey][0];
       }
 
-      // --- HELPERS ---
-      function saveStudio() {
+      // --- FULL STATE PERSISTENCE (INDEXEDDB + BAKED HTML + GITHUB PUBLISH) ---
+      const IDB_NAME = 'hava_ink_editor_db_v1';
+      const IDB_STORE = 'state';
+      let heroPhotoSrc = document.getElementById('hero-photo').getAttribute('src');
+      let bioPhotoSrc = document.getElementById('bio-photo').getAttribute('src');
+      let bakedVersion = 0;
+
+      function openDb() {
+        return new Promise((resolve, reject) => {
+          if (!window.indexedDB) return reject(new Error('No IndexedDB'));
+          const req = indexedDB.open(IDB_NAME, 1);
+          req.onupgradeneeded = () => {
+            if (!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE);
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      function getCurrentStateSnapshot() {
+        return {
+          updatedAt: Date.now(),
+          studio,
+          portfolio,
+          flashDesigns,
+          availability,
+          bookings,
+          heroPhotoSrc,
+          bioPhotoSrc
+        };
+      }
+
+      function applyStateSnapshot(snap) {
+        if (!snap || typeof snap !== 'object') return;
+        if (snap.studio) studio = { ...DEFAULT_STUDIO, ...snap.studio };
+        if (Array.isArray(snap.portfolio)) portfolio = snap.portfolio;
+        if (Array.isArray(snap.flashDesigns)) flashDesigns = snap.flashDesigns;
+        if (snap.availability && typeof snap.availability === 'object') {
+          Object.keys(availability).forEach((k) => delete availability[k]);
+          Object.assign(availability, snap.availability);
+        }
+        if (Array.isArray(snap.bookings)) bookings = snap.bookings;
+        if (snap.heroPhotoSrc) {
+          heroPhotoSrc = snap.heroPhotoSrc;
+          document.getElementById('hero-photo').src = heroPhotoSrc;
+        }
+        if (snap.bioPhotoSrc) {
+          bioPhotoSrc = snap.bioPhotoSrc;
+          document.getElementById('bio-photo').src = bioPhotoSrc;
+        }
+      }
+
+      function persistAllState() {
+        const snap = getCurrentStateSnapshot();
         try { localStorage.setItem('tattoo_studio_profile_v4', JSON.stringify(studio)); } catch (_) {}
+        openDb().then((db) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(snap, 'latest');
+        }).catch(() => {});
+      }
+
+      function loadPersistedState() {
+        // 1. Apply any state baked directly into the HTML file (e.g. from GitHub Pages)
+        try {
+          const raw = document.getElementById('baked-state-data').textContent.trim();
+          if (raw && raw !== '{}') {
+            const baked = JSON.parse(raw);
+            bakedVersion = baked.updatedAt || 0;
+            applyStateSnapshot(baked);
+          }
+        } catch (_) {}
+
+        // 2. Overlay any newer local edits stored in IndexedDB on this browser
+        return openDb().then((db) => new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get('latest');
+          req.onsuccess = () => {
+            const local = req.result;
+            if (local && (!bakedVersion || (local.updatedAt || 0) >= bakedVersion)) {
+              applyStateSnapshot(local);
+            }
+            resolve();
+          };
+          req.onerror = () => resolve();
+        })).catch(() => {});
+      }
+
+      function saveStudio() {
+        persistAllState();
+      }
+
+      function getGitHubConfig() {
+        try {
+          return JSON.parse(localStorage.getItem('hava_ink_gh_cfg_v1') || '{}');
+        } catch (_) {
+          return {};
+        }
+      }
+
+      function saveGitHubConfig(cfg) {
+        try { localStorage.setItem('hava_ink_gh_cfg_v1', JSON.stringify(cfg)); } catch (_) {}
+      }
+
+      function buildBakedHtml() {
+        const clone = document.documentElement.cloneNode(true);
+        // Ensure Artist Mode & all modals are closed in the published HTML
+        ['artist-banner', 'add-work-btn', 'add-flash-btn', 'hero-swap-overlay', 'bio-swap-overlay',
+         'pin-modal', 'album-manager-modal', 'add-work-modal', 'add-flash-modal', 'lightbox-modal',
+         'settings-modal', 'toast', 'mobile-menu'].forEach((id) => {
+          const el = clone.querySelector('#' + id);
+          if (el) el.classList.add('hidden');
+        });
+        const label = clone.querySelector('#artist-btn-label');
+        if (label) label.textContent = 'Artist Login';
+        clone.querySelectorAll('[data-editable]').forEach((el) => {
+          el.removeAttribute('contenteditable');
+          el.classList.remove('editable-active');
+        });
+        // Clear any sensitive inputs in cloned DOM
+        clone.querySelectorAll('input[type="password"]').forEach((inp) => inp.setAttribute('value', ''));
+        const snap = getCurrentStateSnapshot();
+        const bakedEl = clone.querySelector('#baked-state-data');
+        if (bakedEl) {
+          bakedEl.textContent = JSON.stringify(snap).replace(new RegExp('<' + '/script', 'gi'), '<\\/script');
+        }
+        return '<!DOCTYPE html>\n' + clone.outerHTML;
+      }
+
+      function utf8ToBase64(str) {
+        const bytes = new TextEncoder().encode(str);
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return btoa(binary);
       }
 
       function formatKey(y, m, d) {
@@ -1134,7 +1302,29 @@
 
       function readFileAsDataUrl(file, cb) {
         const reader = new FileReader();
-        reader.onload = () => cb(reader.result);
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const maxW = 1000;
+            let w = img.width, h = img.height;
+            if (w > maxW) {
+              h = Math.round(h * (maxW / w));
+              w = maxW;
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            try {
+              cb(canvas.toDataURL('image/jpeg', 0.82));
+            } catch (_) {
+              cb(reader.result);
+            }
+          };
+          img.onerror = () => cb(reader.result);
+          img.src = reader.result;
+        };
         reader.readAsDataURL(file);
       }
 
@@ -1304,6 +1494,7 @@
             readMultipleFiles(input.files, (urls) => {
               urls.forEach((u) => album.photos.push({ img: u, caption: album.title }));
               renderPortfolio();
+              persistAllState();
               showToast(`Added ${urls.length} photo${urls.length > 1 ? 's' : ''} to ${album.title}.`);
             });
           });
@@ -1315,6 +1506,7 @@
             if (idx > 0) {
               [portfolio[idx - 1], portfolio[idx]] = [portfolio[idx], portfolio[idx - 1]];
               renderPortfolio();
+              persistAllState();
               showToast('Album order updated.');
             }
           });
@@ -1326,6 +1518,7 @@
             if (idx < portfolio.length - 1) {
               [portfolio[idx + 1], portfolio[idx]] = [portfolio[idx], portfolio[idx + 1]];
               renderPortfolio();
+              persistAllState();
               showToast('Album order updated.');
             }
           });
@@ -1335,6 +1528,7 @@
           btn.addEventListener('click', () => {
             portfolio = portfolio.filter((p) => p.id !== btn.dataset.deleteWork);
             renderPortfolio();
+            persistAllState();
             showToast('Album removed.');
           });
         });
@@ -1405,6 +1599,7 @@
           album.photos.splice(to, 0, moved);
           album.coverIdx = Math.max(0, album.photos.indexOf(coverObj));
           album.hoverIdx = hoverObj ? album.photos.indexOf(hoverObj) : -1;
+          persistAllState();
           renderAlbumManagerGrid();
           renderPortfolio();
         }
@@ -1434,6 +1629,7 @@
             if (album.hoverIdx === album.coverIdx) album.hoverIdx = -1;
             renderAlbumManagerGrid();
             renderPortfolio();
+            persistAllState();
             showToast('Homepage cover photo updated.');
           });
         });
@@ -1441,6 +1637,7 @@
           btn.addEventListener('click', () => {
             const idx = Number(btn.dataset.amHover);
             album.hoverIdx = album.hoverIdx === idx ? -1 : idx;
+            persistAllState();
             renderAlbumManagerGrid();
             renderPortfolio();
           });
@@ -1454,6 +1651,7 @@
             else if (album.hoverIdx > idx) album.hoverIdx--;
             renderAlbumManagerGrid();
             renderPortfolio();
+            persistAllState();
             showToast('Photo deleted from album.');
           });
         });
@@ -1464,8 +1662,10 @@
         if (!album) return;
         readMultipleFiles(e.target.files, (urls) => {
           urls.forEach((u) => album.photos.push({ img: u, caption: album.title }));
+          persistAllState();
           renderAlbumManagerGrid();
           renderPortfolio();
+          persistAllState();
           showToast(`Added ${urls.length} photo${urls.length > 1 ? 's' : ''}.`);
         });
         e.target.value = '';
@@ -1476,6 +1676,7 @@
         if (album) {
           album.title = document.getElementById('am-title-input').value.trim() || album.title;
           album.meta = document.getElementById('am-meta-input').value.trim() || album.meta;
+          persistAllState();
           renderPortfolio();
         }
         document.getElementById('album-manager-modal').classList.add('hidden');
@@ -1598,6 +1799,7 @@
             const idx = Number(btn.dataset.moveFlashLeft);
             if (idx > 0) {
               [flashDesigns[idx - 1], flashDesigns[idx]] = [flashDesigns[idx], flashDesigns[idx - 1]];
+              persistAllState();
               renderFlash();
             }
           });
@@ -1607,6 +1809,7 @@
             const idx = Number(btn.dataset.moveFlashRight);
             if (idx < flashDesigns.length - 1) {
               [flashDesigns[idx + 1], flashDesigns[idx]] = [flashDesigns[idx], flashDesigns[idx + 1]];
+              persistAllState();
               renderFlash();
             }
           });
@@ -1616,6 +1819,7 @@
           btn.addEventListener('click', () => {
             flashDesigns = flashDesigns.filter((x) => x.id !== btn.dataset.deleteFlash);
             renderFlash();
+            persistAllState();
             showToast('Flash design removed.');
           });
         });
@@ -1644,6 +1848,7 @@
             if (!f) return;
             f.available = !f.available;
             renderFlash();
+            persistAllState();
             showToast(`${f.title} marked ${f.available ? 'Available' : 'Claimed'}.`);
           });
         });
@@ -1707,6 +1912,7 @@
                 availability[key] = [...DEFAULT_SLOTS];
                 showToast(`Opened ${formatHumanDate(key)} (4 two-hour blocks).`);
               }
+              persistAllState();
               renderCalendar();
               renderTimeSlots();
               updateBookingSummary();
@@ -1854,6 +2060,7 @@
         renderCalendar();
         renderFlash();
         updateBookingSummary();
+        persistAllState();
         showToast('2-hour block reserved & synced.');
       });
 
@@ -2044,8 +2251,10 @@
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         readFileAsDataUrl(file, (dataUrl) => {
+          heroPhotoSrc = dataUrl;
           document.getElementById('hero-photo').src = dataUrl;
-          showToast('Cover photo updated.');
+          persistAllState();
+          showToast('Cover photo updated & saved.');
         });
       });
 
@@ -2053,8 +2262,10 @@
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         readFileAsDataUrl(file, (dataUrl) => {
+          bioPhotoSrc = dataUrl;
           document.getElementById('bio-photo').src = dataUrl;
-          showToast('Bio photo updated.');
+          persistAllState();
+          showToast('Bio photo updated & saved.');
         });
       });
 
@@ -2087,6 +2298,7 @@
           });
           document.getElementById('add-work-modal').classList.add('hidden');
           renderPortfolio();
+          persistAllState();
           showToast(`Created album "${title}" (${urls.length} photo${urls.length > 1 ? 's' : ''}).`);
         });
       });
@@ -2114,6 +2326,7 @@
           });
           document.getElementById('add-flash-modal').classList.add('hidden');
           renderFlash();
+          persistAllState();
           showToast(`Published flash "${title}".`);
         });
       });
@@ -2131,6 +2344,11 @@
         document.getElementById('set-phone').value = studio.phone;
         document.getElementById('set-hours').value = studio.hours;
         document.getElementById('set-autoreply').value = studio.autoReply;
+        const ghCfg = getGitHubConfig();
+        document.getElementById('set-gh-repo').value = ghCfg.repo || '';
+        document.getElementById('set-gh-branch').value = ghCfg.branch || 'main';
+        document.getElementById('set-gh-path').value = ghCfg.path || 'index.html';
+        document.getElementById('set-gh-token').value = ghCfg.token || '';
         document.getElementById('booked-count').textContent = String(bookings.length);
         document.getElementById('booked-list').innerHTML = bookings.length === 0
           ? `<p class="text-neutral-400 italic">No bookings yet in this session.</p>`
@@ -2165,6 +2383,12 @@
         studio.phone = document.getElementById('set-phone').value.trim() || DEFAULT_STUDIO.phone;
         studio.hours = document.getElementById('set-hours').value.trim() || DEFAULT_STUDIO.hours;
         studio.autoReply = document.getElementById('set-autoreply').value.trim() || DEFAULT_STUDIO.autoReply;
+        saveGitHubConfig({
+          repo: document.getElementById('set-gh-repo').value.trim(),
+          branch: document.getElementById('set-gh-branch').value.trim() || 'main',
+          path: document.getElementById('set-gh-path').value.trim() || 'index.html',
+          token: document.getElementById('set-gh-token').value.trim()
+        });
         saveStudio();
         renderStudioProfile();
         closeSettings();
@@ -2184,14 +2408,95 @@
         link.addEventListener('click', () => document.getElementById('mobile-menu').classList.add('hidden'));
       });
 
+      // --- DOWNLOAD UPDATED INDEX.HTML ---
+      document.getElementById('download-html-btn').addEventListener('click', () => {
+        const bakedHtml = buildBakedHtml();
+        const blob = new Blob([bakedHtml], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'index.html';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Downloaded updated index.html — upload to GitHub to publish.');
+      });
+
+      // --- PUBLISH DIRECTLY TO GITHUB ---
+      document.getElementById('publish-gh-btn').addEventListener('click', async () => {
+        const cfg = getGitHubConfig();
+        if (!cfg.repo || !cfg.token) {
+          document.getElementById('open-settings-btn').click();
+          setTimeout(() => {
+            const sec = document.getElementById('gh-settings-section');
+            if (sec) sec.scrollIntoView({ behavior: 'smooth' });
+          }, 80);
+          showToast('Enter your GitHub repo & token in Settings first.');
+          return;
+        }
+        const btn = document.getElementById('publish-gh-btn');
+        const origText = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = 'Publishing...';
+        try {
+          const branch = cfg.branch || 'main';
+          const filePath = (cfg.path || 'index.html').replace(/^\/+/, '');
+          const apiBase = `https://api.github.com/repos/${cfg.repo}/contents/${filePath}`;
+          const headers = {
+            Authorization: `Bearer ${cfg.token}`,
+            Accept: 'application/vnd.github+json',
+            'Content-Type': 'application/json'
+          };
+          let sha = undefined;
+          const getRes = await fetch(`${apiBase}?ref=${encodeURIComponent(branch)}`, { headers });
+          if (getRes.ok) {
+            const data = await getRes.json();
+            sha = data.sha;
+          }
+          const bakedHtml = buildBakedHtml();
+          const body = {
+            message: `Update site via Artist Editor (${new Date().toLocaleDateString()})`,
+            content: utf8ToBase64(bakedHtml),
+            branch
+          };
+          if (sha) body.sha = sha;
+          const putRes = await fetch(apiBase, {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify(body)
+          });
+          if (!putRes.ok) {
+            const errData = await putRes.json().catch(() => ({}));
+            throw new Error(errData.message || `GitHub error (${putRes.status})`);
+          }
+          persistAllState();
+          showToast('Published to GitHub! Your live site updates in ~30 seconds.');
+        } catch (err) {
+          showToast(`Publish failed: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      });
+
       // --- INIT ---
-      renderStudioProfile();
-      renderPortfolio();
-      renderFlash();
-      renderCalendar();
-      updateBookingSummary();
-      updateEstimator();
-      if (window.lucide) lucide.createIcons();
+      function renderAll() {
+        const keys = Object.keys(availability).sort();
+        if (!selectedDateKey || !availability[selectedDateKey]) {
+          selectedDateKey = keys[0] || null;
+          selectedTimeSlot = selectedDateKey ? availability[selectedDateKey][0] : null;
+        }
+        renderStudioProfile();
+        renderPortfolio();
+        renderFlash();
+        renderCalendar();
+        updateBookingSummary();
+        updateEstimator();
+        if (window.lucide) lucide.createIcons();
+      }
+      renderAll();
+      loadPersistedState().then(renderAll);
     })();
   </script>
 </body>
